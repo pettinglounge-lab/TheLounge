@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=checkout-shipping-v1" />
+  <link rel="stylesheet" href="style.css?v=checkout-final-v2" />
 </head>
 <body>
 
@@ -18,17 +18,18 @@
     <!-- filled by script -->
   </main>
 
+  <script src="https://js.stripe.com/v3/"></script>
   <script type="module">
     import { isTshirt, shirtVariants, shirtMockup } from "./tshirt.js";
     import { supabase } from "./supabaseClient.js";
-    import { saveOrderDraft, quoteOrderShipping, openOrderPayment } from "./order-draft.js";
+    import { saveOrderDraft, prepareOrderPayment, expireOrderPayment } from "./order-draft.js";
 
     const root = document.getElementById("root");
 
     // Read what the pet page stashed in the browser.
     let order = null, photoDataUrl = null, presetPreview = null;
     let product = null, variants = [], selectedVariant = null;
-    let shippingQuote = null;
+    let paymentDraftId = null, embeddedCheckout = null, busy = false;
     try {
       order = JSON.parse(sessionStorage.getItem("ptl_order"));
       photoDataUrl = sessionStorage.getItem("ptl_photo");
@@ -81,8 +82,11 @@
 
           <div class="summary">
             <h1>${escapeHtml(order.title || "Custom Pet Portrait")}</h1>
-            <p class="sub">Choose your product options.</p>
+            <p class="sub" id="checkout-step">Choose your product options.</p>
             <div id="options"><div class="preview-loading"><div class="spinner"></div>Loading options…</div></div>
+            <button class="btn btn-primary" id="continue-checkout" disabled>Continue to checkout</button>
+            <section id="final-checkout" hidden>
+            <button class="btn" id="edit-order" type="button">Back to product options</button>
             <form id="shipping-form" class="shipping-form">
               <fieldset id="shipping-fields">
                 <legend>Shipping address</legend>
@@ -100,10 +104,12 @@
                 </div>
                 <p class="shipping-help">Enter state and postal code where applicable. Shipping availability and cost will be confirmed before payment.</p>
               </fieldset>
-              <button class="btn btn-primary" id="pay" type="submit" disabled>Calculate shipping</button>
+              <button class="btn btn-primary" id="pay" type="submit" disabled>Review &amp; pay</button>
             </form>
+            <div id="stripe-payment"></div>
+            </section>
             <p class="msg" id="order-save-message" role="status"></p>
-            <p class="secure">Calculate standard shipping for your artwork. Payment is completed securely with Stripe.</p>
+            <p class="secure">Printify shipping and tax are included in your final total before you pay. Secure payment by Stripe.</p>
           </div>
         </div>`;
 
@@ -121,47 +127,83 @@
           if (typeof previous?.[field.name] === "string") field.value = previous[field.name];
         }
       } catch { /* Address entry still works when browser storage is unavailable. */ }
-      shippingForm.addEventListener("input", event => {
-        event.target.setCustomValidity?.("");
-        shippingQuote = null;
-        document.getElementById("pay").textContent = "Calculate shipping";
-        document.getElementById("order-save-message").textContent = "";
+      const message = document.getElementById("order-save-message");
+      const button = document.getElementById("pay");
+      const edit = document.getElementById("edit-order");
+      const next = document.getElementById("continue-checkout");
+      next.addEventListener("click", () => {
+        document.querySelector(".checkout").classList.add("is-final");
+        document.getElementById("options").hidden = true;
+        next.hidden = true;
+        document.getElementById("final-checkout").hidden = false;
+        document.getElementById("checkout-step").textContent = "Final checkout — delivery and payment";
+        shippingForm.elements.namedItem("first_name").focus();
       });
+      edit.addEventListener("click", async () => {
+        if (busy) return;
+        busy = true;
+        edit.disabled = button.disabled = true;
+        // Unmount first so a payment cannot be submitted while expiration is in progress.
+        embeddedCheckout?.destroy();
+        embeddedCheckout = null;
+        try {
+          if (paymentDraftId) await expireOrderPayment(paymentDraftId);
+          paymentDraftId = null;
+          document.querySelector(".checkout").classList.remove("is-final");
+          shippingForm.hidden = false;
+          document.getElementById("shipping-fields").disabled = false;
+          document.getElementById("options").hidden = false;
+          next.hidden = false;
+          document.getElementById("final-checkout").hidden = true;
+          document.getElementById("checkout-step").textContent = "Choose your product options.";
+          edit.textContent = "Back to product options";
+          message.textContent = "";
+          next.focus();
+        } catch (error) {
+          shippingForm.hidden = false;
+          message.textContent = error.message;
+        } finally {
+          busy = false;
+          edit.disabled = button.disabled = false;
+        }
+      });
+      shippingForm.addEventListener("input", event => event.target.setCustomValidity?.(""));
       shippingForm.addEventListener("submit", async event => {
         event.preventDefault();
-        for (const field of shippingForm.querySelectorAll("input")) {
-          field.value = field.value.trim();
-        }
+        if (busy) return;
+        for (const field of shippingForm.querySelectorAll("input")) field.value = field.value.trim();
         if (!shippingForm.reportValidity() || !selectedVariant) return;
-        const shipping = Object.fromEntries(new FormData(shippingForm));
-        const button = document.getElementById("pay");
-        const message = document.getElementById("order-save-message");
-        button.disabled = true;
-        button.textContent = shippingQuote ? "Opening payment…" : "Calculating…";
+        // Read disabled fields on retries too: they remain locked to this payment attempt.
+        const shipping = Object.fromEntries([...shippingForm.querySelectorAll("input, select")].map(field => [field.name, field.value]));
+        busy = true;
+        button.disabled = edit.disabled = true;
+        button.textContent = "Preparing payment…";
         document.getElementById("shipping-fields").disabled = true;
-        document.querySelectorAll("#options select").forEach(select => { select.disabled = true; });
-        message.textContent = "";
+        message.textContent = "Getting your Printify shipping rate and preparing secure payment…";
         try {
-          // Retain address entry for retries in this tab.
           sessionStorage.setItem("ptl_shipping_address", JSON.stringify(shipping));
-          if (shippingQuote) {
-            await openOrderPayment(shippingQuote.orderId, shipping, shippingQuote.shippingCents);
+          if (!paymentDraftId) paymentDraftId = (await saveOrderDraft(order, presetPreview)).orderId;
+          const payment = await prepareOrderPayment(paymentDraftId, shipping);
+          // Preserve existing hosted sessions created before this update.
+          if (payment.url) {
+            if (new URL(payment.url).origin !== "https://checkout.stripe.com") throw new Error("Invalid payment destination.");
+            location.assign(payment.url);
             return;
           }
-          const saved = await saveOrderDraft(order, presetPreview);
-          const quote = await quoteOrderShipping(saved.orderId, shipping);
-          shippingQuote = quote;
-          const money = cents => new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(cents / 100);
-          document.getElementById("total").textContent = money(quote.subtotalCents);
-          message.textContent = `Standard shipping: ${money(quote.shippingCents)}. Total before tax: ${money(quote.totalBeforeTaxCents)}. Tax will be calculated at payment.`;
+          if (!payment.clientSecret || !payment.publishableKey || typeof window.Stripe !== "function") throw new Error("Payment form could not load. Please retry.");
+          embeddedCheckout = await window.Stripe(payment.publishableKey).initEmbeddedCheckout({ clientSecret: payment.clientSecret });
+          embeddedCheckout.mount("#stripe-payment");
+          shippingForm.hidden = true;
+          edit.textContent = "Change address or product options";
+          message.textContent = "";
         } catch (error) {
-          if (["quote_changed", "new_draft_required"].includes(error.code)) shippingQuote = null;
-          message.textContent = error.message || "Unable to calculate shipping. Please retry.";
+          if (error.code === "new_draft_required") paymentDraftId = null;
+          message.textContent = error.message || "Unable to prepare payment. Please retry.";
+          if (!paymentDraftId) document.getElementById("shipping-fields").disabled = false;
         } finally {
-          button.disabled = false;
-          button.textContent = shippingQuote ? "Continue to payment" : "Calculate shipping";
-          document.getElementById("shipping-fields").disabled = false;
-          document.querySelectorAll("#options select").forEach(select => { select.disabled = false; });
+          busy = false;
+          button.disabled = edit.disabled = false;
+          button.textContent = "Review & pay";
         }
       });
 
@@ -200,8 +242,7 @@
       box.innerHTML = `
         ${colors.length ? `<label class="field-label" for="color">${product.product_type === "t-shirt" ? "Shirt color" : "Frame color"}</label><select class="select" id="color">${colors.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}</select>` : ""}
         <label class="field-label" for="variant">${colors.length ? "Size" : "Product option"}</label><select class="select" id="variant"></select>
-        <label class="field-label" for="quantity">Quantity</label><select class="select" id="quantity">${[1,2,3,4,5].map(n => `<option value="${n}">${n}</option>`).join("")}</select>
-        <div class="row total"><span>Product subtotal</span><span id="total">—</span></div>`;
+        <label class="field-label" for="quantity">Quantity</label><select class="select" id="quantity">${[1,2,3,4,5].map(n => `<option value="${n}">${n}</option>`).join("")}</select>`;
       document.getElementById("color")?.addEventListener("change", () => { populateVariants(); showPreview(); });
       document.getElementById("variant").addEventListener("change", chooseVariant);
       document.getElementById("quantity").addEventListener("change", chooseVariant);
@@ -212,25 +253,23 @@
       populateVariants();
       showPreview();
       document.getElementById("pay").disabled = false;
+      document.getElementById("continue-checkout").disabled = false;
     }
 
     function populateVariants() {
       const color = document.getElementById("color")?.value;
       const matches = color ? variants.filter(v => v.color === color) : variants;
-      document.getElementById("variant").innerHTML = matches.map(v => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.size)}${v.detail ? ` · ${escapeHtml(v.detail)}` : ""} · $${v.price.toFixed(2)}</option>`).join("");
+      document.getElementById("variant").innerHTML = matches.map(v => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.size)}${v.detail ? ` · ${escapeHtml(v.detail)}` : ""}</option>`).join("");
       const retained = matches.find(v => String(v.id) === String(order.variantId)) || matches.find(v => v.size === order.size);
       if (retained) document.getElementById("variant").value = String(retained.id);
       chooseVariant();
     }
 
     function chooseVariant() {
-      shippingQuote = null;
-      document.getElementById("pay").textContent = "Calculate shipping";
       document.getElementById("order-save-message").textContent = "";
       selectedVariant = variants.find(v => String(v.id) === document.getElementById("variant").value);
       const quantity = Number(document.getElementById("quantity").value);
       if (!selectedVariant) return;
-      document.getElementById("total").textContent = `$${(selectedVariant.price * quantity).toFixed(2)}`;
       Object.assign(order, { product_type: product.product_type, shirtColor: product.product_type === "t-shirt" ? selectedVariant.color : null, variantId: selectedVariant.id, size: selectedVariant.size, frameColor: selectedVariant.color || null, price: selectedVariant.price, quantity });
       sessionStorage.setItem("ptl_order", JSON.stringify(order));
     }

@@ -1,3 +1,4 @@
+// Set STRIPE_PUBLISHABLE_KEY (pk_live_) for the embedded payment form.
 // Verify JWT OFF. Real member authentication is checked inside the handler.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { handler as quoteShipping } from "../quote-order-shipping/index.ts";
@@ -28,11 +29,15 @@ export async function handler(req: Request) {
     address.country = address.country.toUpperCase();
     let { data: attempt, error: attemptError } = await admin.from("order_checkouts").select("*").eq("draft_id", draft.id).maybeSingle();
     if (attemptError) throw attemptError;
+    const embedded = input.embedded === true;
+    const publishableKey = Deno.env.get("STRIPE_PUBLISHABLE_KEY");
+    if (embedded && !publishableKey?.startsWith("pk_live_")) return json(503, { error: "Payment setup is temporarily unavailable." });
+    if (input.action === "expire" && !attempt) return json(200, { expired: true });
     if (!attempt) {
       const quoteResponse = await quoteShipping(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify({ orderId: draft.id, address }) }));
       const quote = await quoteResponse.json();
       if (!quoteResponse.ok) return json(quoteResponse.status, quote);
-      if (quote.shippingCents !== input.shippingCents) return json(409, { error: "Shipping changed. Calculate shipping again.", code: "quote_changed" });
+      if (input.shippingCents !== undefined && quote.shippingCents !== input.shippingCents) return json(409, { error: "Shipping changed. Please continue again.", code: "quote_changed" });
       const params: Record<string, string> = {
         mode: "payment", "payment_method_types[0]": "card",
         client_reference_id: draft.id,
@@ -54,6 +59,12 @@ export async function handler(req: Request) {
         success_url: "https://pettinglounge.com/checkout.html?payment=success&draft_id=" + draft.id,
         cancel_url: "https://pettinglounge.com/checkout.html?payment=cancelled",
       };
+      if (embedded) {
+        params.ui_mode = "embedded";
+        params.return_url = params.success_url;
+        delete params.success_url;
+        delete params.cancel_url;
+      }
       const inserted = await admin.from("order_checkouts").insert({ draft_id: draft.id, address, shipping_cents: quote.shippingCents, stripe_params: params }).select("*").single();
       if (inserted.error) {
         const raced = await admin.from("order_checkouts").select("*").eq("draft_id", draft.id).single();
@@ -61,13 +72,21 @@ export async function handler(req: Request) {
         attempt = raced.data;
       } else attempt = inserted.data;
     }
-    if (Object.keys(address).some(k => address[k] !== attempt.address[k])) return json(409, { error: "The shipping address changed. Save a new order.", code: "new_draft_required" });
+    if (input.action !== "expire" && Object.keys(address).some(k => address[k] !== attempt.address[k])) return json(409, { error: "The shipping address changed. Use Change address or product options before continuing.", code: "address_locked" });
     const stripeHeaders = { Authorization: "Bearer " + stripeKey, "Stripe-Version": "2025-03-31.basil" };
     const stripe = async (path: string, params?: Record<string, string>, idempotency?: string) => {
       const response = await fetch("https://api.stripe.com/v1/" + path, { method: params ? "POST" : "GET", headers: { ...stripeHeaders, ...(params ? { "Content-Type": "application/x-www-form-urlencoded", "Idempotency-Key": idempotency! } : {}) }, body: params ? new URLSearchParams(params) : undefined, signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error("Stripe request failed");
       return await response.json();
     };
+    // Expiration is owner-scoped and idempotent. Never unlock an order that may be paid.
+    if (input.action === "expire") {
+      if (!attempt.stripe_session_id) return json(409, { error: "Payment setup is still pending. Retry payment before editing." });
+      let existing = await stripe("checkout/sessions/" + attempt.stripe_session_id);
+      if (existing.status === "open") existing = await stripe("checkout/sessions/" + attempt.stripe_session_id + "/expire", {}, "portrait-expire:" + draft.id);
+      if (existing.status !== "expired") return json(409, { error: "This order may already be paid. Check your account before starting again." });
+      return json(200, { expired: true });
+    }
     let session;
     if (attempt.stripe_session_id) session = await stripe("checkout/sessions/" + attempt.stripe_session_id);
     else {
@@ -82,8 +101,13 @@ export async function handler(req: Request) {
       if (saved.error) throw saved.error;
     }
     if (session.status === "complete") return json(409, { error: "This order has already completed checkout. Check your orders." });
-    if (session.status === "expired") return json(409, { error: "Checkout expired. Calculate shipping again to start a new order.", code: "new_draft_required" });
-    if (session.livemode !== true || session.status !== "open" || typeof session.url !== "string" || new URL(session.url).origin !== "https://checkout.stripe.com") throw new Error("Invalid checkout session");
+    if (session.status === "expired") return json(409, { error: "Checkout expired. Please continue again to start a new checkout.", code: "new_draft_required" });
+    if (session.livemode !== true || session.status !== "open") throw new Error("Invalid checkout session");
+    if (attempt.stripe_params.ui_mode === "embedded") {
+      if (!publishableKey?.startsWith("pk_live_") || typeof session.client_secret !== "string" || !session.client_secret) throw new Error("Invalid embedded session");
+      return json(200, { clientSecret: session.client_secret, publishableKey });
+    }
+    if (typeof session.url !== "string" || new URL(session.url).origin !== "https://checkout.stripe.com") throw new Error("Invalid checkout session");
     return json(200, { url: session.url });
   } catch {
     return json(503, { error: "Unable to open payment. Retry with the same order." });

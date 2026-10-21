@@ -32,31 +32,26 @@ export async function saveOrderDraft(order, preview) {
   return body;
 }
 
-export async function quoteOrderShipping(orderId, address) {
-  const result = await supabase.functions.invoke('quote-order-shipping', { body: { orderId, address } });
-  let body = result.data;
-  if (result.error?.context?.json) {
-    try { body = await result.error.context.json(); } catch {}
-  }
-  if (result.error || body?.error || body?.orderId !== orderId ||
-      !Number.isSafeInteger(body.shippingCents) || body.shippingCents < 0 ||
-      !Number.isSafeInteger(body.subtotalCents) || body.subtotalCents <= 0 ||
-      body.totalBeforeTaxCents !== body.subtotalCents + body.shippingCents || body.currency !== 'usd') {
-    throw new Error(body?.error || 'Unable to calculate shipping. Please retry.');
-  }
-  return body;
+// The final checkout asks the server for the Printify rate and Stripe form together.
+export async function prepareOrderPayment(orderId, address) {
+  return checkoutRequest({ orderId, address, embedded: true });
 }
 
-export async function openOrderPayment(orderId, address, shippingCents) {
-  const result = await supabase.functions.invoke('create-checkout', { body: { orderId, address, shippingCents } });
-  let body = result.data;
+export async function expireOrderPayment(orderId) {
+  const result = await checkoutRequest({ orderId, action: 'expire' });
+  if (result.expired !== true) throw new Error('Unable to reopen this order for editing.');
+  sessionStorage.removeItem('ptl_order_draft_attempt');
+}
+
+async function checkoutRequest(body) {
+  const result = await supabase.functions.invoke('create-checkout', { body });
+  let data = result.data;
   if (result.error?.context?.json) {
-    try { body = await result.error.context.json(); } catch {}
+    try { data = await result.error.context.json(); } catch {}
   }
-  if (result.error || body?.error || !body?.url) {
-    if (body?.code === 'new_draft_required') sessionStorage.removeItem('ptl_order_draft_attempt');
-    throw Object.assign(new Error(body?.error || 'Unable to open payment. Please retry.'), { code: body?.code });
+  if (result.error || data?.error || !data) {
+    if (data?.code === 'new_draft_required') sessionStorage.removeItem('ptl_order_draft_attempt');
+    throw Object.assign(new Error(data?.error || 'Unable to prepare payment. Please retry.'), { code: data?.code });
   }
-  if (new URL(body.url).origin !== 'https://checkout.stripe.com') throw new Error('Invalid payment destination.');
-  window.location.assign(body.url);
+  return data;
 }
