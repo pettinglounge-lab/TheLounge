@@ -1,24 +1,31 @@
 /* =========================================================================
-   style.css — Northlight Studio
-   One clean, white theme shared by every page. Change a value here once and
+   style.css — Petting Lounge
+   A warm, editorial print-studio palette shared by every page. Change a value here once and
    it updates everywhere. Colors live in :root as easy-to-read variables.
    ========================================================================= */
 
 @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Inter:wght@400;500;600;700&display=swap');
 
 :root {
-  --bg:        #ffffff;   /* page background */
-  --wash:      #f7f7f5;   /* soft section background */
-  --ink:       #141414;   /* main text */
-  --ink-soft:  #6e6e6e;   /* secondary text */
-  --line:      #ececec;   /* borders + dividers */
-  --accent:      #2c7a5b;   /* fresh green — the site's pop of color */
-  --accent-dark: #24624a;   /* darker green for button hover */
-  --brown:       #7a5b43;   /* deep walnut — nav border on hover/active */
-  --brown-line:  #b39b82;   /* medium brown — default nav borders */
+  --bg:        #faf7f0;   /* warm paper */
+  --wash:      #f0eadf;   /* linen */
+  --ink:       #292720;   /* warm charcoal */
+  --ink-soft:  #696158;   /* readable stone */
+  --line:      #dcd3c6;   /* fine paper edges */
+  --accent:      #633e51;   /* aubergine */
+  --accent-dark: #452b3a;   /* deep aubergine */
+  --brown:       #756347;   /* tobacco */
+  --brown-line:  #c6b8a3;   /* warm neutral */
 
-  --radius:    12px;
-  --shadow:    0 1px 2px rgba(0,0,0,.04), 0 10px 40px rgba(0,0,0,.05);
+  --radius:    6px;
+  --shadow:    0 2px 4px rgba(52,39,28,.025), 0 12px 32px rgba(52,39,28,.055);
+  --olive: #515c43;
+  --ochre: #cba25d;
+  --rose: #efe1de;
+  --sage: #e5e8dc;
+  --cream: #f2e6cd;
+  --surface: #fffdf8;
+  --display: "DM Serif Display", Georgia, serif;
   --maxw:      1120px;
 }
 
@@ -744,3 +751,107 @@ a { color: inherit; }
 .creation-progress .spinner { margin: 0 auto 24px; }
 .creation-progress h2 { margin: 0 0 16px; }
 .creation-progress p { color: var(--ink-soft); line-height: 1.6; }
+
+/* =========================================================================
+   PRINT STUDIO FINISH — presentation only; existing layout and states retained
+   ========================================================================= */
+::selection { background: #ead6d9; color: var(--ink); }
+body { accent-color: var(--accent); }
+button, input, select, textarea { font-family: inherit; }
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 4px;
+}
+
+/* Editorial type: expressive titles, quiet and legible interface labels. */
+.hero h1, .home-hero h1, .strip-head h2, .row-title,
+.projects-page h1, .account-page h1, .auth-card h1, .legal-page h1,
+.steps h2, .product-card h3, .custom-step h2, .modal-form h2,
+.project-editor h2, .summary h1 {
+  font-family: var(--display); font-weight: 400; letter-spacing: -.025em;
+}
+.home-hero h1 { color: var(--accent-dark); font-size: clamp(38px, 5.5vw, 64px); line-height: 1.08; }
+.hero h1, .strip-head h2, .projects-page h1, .account-page h1 { color: var(--accent-dark); }
+.row-title { color: var(--olive); }
+.eyebrow, .field-label { letter-spacing: .1em; }
+.home-hero .lead { line-height: 1.75; padding-inline: 16px; }
+
+/* Remove the repeated pill treatment without moving navigation items. */
+.nav { background: rgba(250,247,240,.97); border-bottom: 1px solid var(--line); }
+.nav .brand { color: var(--accent-dark); letter-spacing: -.035em; }
+.nav .center > a, .nav .drop-toggle {
+  background: transparent; border-color: transparent; border-radius: 3px;
+  color: var(--ink-soft);
+}
+.nav .center > a:hover, .nav .drop-toggle:hover { border-color: transparent; background: var(--wash); color: var(--accent-dark); }
+.nav .center > a.active, .nav .drop-toggle.active {
+  border-color: transparent; color: var(--accent-dark); background: var(--rose);
+}
+.nav .account a { background: var(--accent-dark); color: var(--surface); border-color: var(--accent-dark); border-radius: 4px; }
+.nav .account a:hover { background: var(--accent); border-color: var(--accent); }
+.nav .dropdown .menu { background: var(--surface); border-color: var(--line); border-radius: 6px; }
+.nav .dropdown .menu a { border-radius: 3px; }
+.nav .dropdown .menu a:hover { background: var(--rose); }
+
+.btn { border-radius: 4px; letter-spacing: .015em; }
+.btn-primary { box-shadow: 0 2px 0 rgba(41,25,33,.1); }
+.btn-outline { background: transparent; border-color: var(--brown-line); }
+.btn-outline:hover { background: var(--wash); border-color: var(--brown); }
+.btn:disabled { cursor: not-allowed; opacity: .55; }
+.btn:disabled:active { transform: none; }
+
+/* Three complementary category colors, tied together by the paper palette. */
+.product-card { box-shadow: none; background: var(--surface); border-color: var(--line); }
+.product-card:nth-child(1) { background: var(--rose); border-color: #ddc8c5; }
+.product-card:nth-child(2) { background: var(--sage); border-color: #ccd1bf; }
+.product-card:nth-child(3) { background: var(--cream); border-color: #e0cfaa; }
+.product-card .ic { background: rgba(255,253,248,.65); border-radius: 50%; }
+.product-card .ic svg { stroke: var(--accent-dark); }
+.product-card .ic svg [fill="#141414"] { fill: var(--accent-dark); }
+.product-card:nth-child(2) .ic svg { stroke: var(--olive); }
+.product-card .go { color: var(--accent-dark); }
+.product-card:hover { border-color: var(--brown); box-shadow: 0 8px 20px rgba(52,39,28,.07); }
+.steps { background: var(--sage); border-color: #ccd1bf; }
+.steps h2 { color: var(--olive); }
+.step { background: var(--surface); box-shadow: none; border-color: #d4d8c9; }
+.step .num { background: transparent; border: 1px solid var(--olive); color: var(--olive); }
+.step h3 { color: var(--olive); }
+
+/* Surfaces stay neutral around customer artwork: never tint the print itself. */
+.auth-card, .panel, .account-page .panel, .summary, .creator-card,
+.modal, .project-editor, .project-card, .example-card, .catalog-card,
+.custom-product { background: var(--surface); border-color: var(--line); }
+.account-body { background: var(--bg); }
+.account-page .panel h2 { color: var(--ink); }
+.credits-panel .info-row, .credits-panel .credit-summary { border-color: var(--line); }
+.credits-panel .credit-packages .btn { background: var(--bg); color: var(--accent-dark); border-color: var(--brown-line); border-radius: 5px; }
+.credits-panel .credit-packages .btn:hover:not(:disabled) { background: var(--rose); border-color: var(--accent); }
+.badge { background: var(--sage); color: #3d4733; }
+.auth-tabs { background: var(--wash); border-radius: 5px; }
+.auth-tabs button { border-radius: 3px; }
+.auth-tabs button.active { background: var(--surface); color: var(--accent-dark); }
+.custom-product, .catalog-card, .project-card, .example-card { box-shadow: 0 2px 8px rgba(52,39,28,.025); }
+.custom-product:hover, .catalog-product:hover { border-color: var(--accent); }
+.custom-product span, .catalog-details { border-top: 1px solid var(--line); }
+.product-tile .pick { background: rgba(69,43,58,.93); letter-spacing: .025em; }
+
+:where(.auth-card, .create-box, .custom-step, .modal-form, .shipping-grid, .project-editor) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+:where(.create-box, .custom-step, .modal-form, .project-editor) textarea,
+.select, .shipping-grid select, #artPrompt {
+  background-color: var(--surface); color: var(--ink); border-color: var(--brown-line); border-radius: 5px;
+}
+input::placeholder, textarea::placeholder { color: #766d62; opacity: 1; }
+.create-box .drop, .custom-step .drop, .modal-form .drop { background: var(--bg); border-color: var(--brown-line); border-radius: 6px; }
+.category-choice, .size-opt { background: var(--surface); border-radius: 5px; }
+.size-opt[aria-checked="true"] { background: var(--rose); }
+.modal { border-radius: 8px; box-shadow: 0 24px 80px rgba(41,27,32,.22); }
+.modal-overlay, .project-editor::backdrop { background: rgba(37,30,33,.56); }
+.modal-close { color: var(--accent-dark); }
+.mp-loading { background: rgba(250,247,240,.95); }
+.spinner { border-color: var(--line); border-top-color: var(--accent); }
+.footer { background: #302b2b; border-top: 3px solid var(--ochre); }
+.footer .brand { color: #faf1df; }
+.footer a, .footer .muted { color: #d5c9bb; }
+.footer a:hover { color: #fffdf8; text-decoration: underline; text-underline-offset: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .btn, .product-card, .custom-product, .product-tile img { transition: none; }
+}

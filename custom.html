@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=custom-grid-v9" />
+  <link rel="stylesheet" href="style.css?v=studio-20261021" />
 </head>
 <body>
 
@@ -149,10 +149,7 @@
 
     const { data: { session } } = await supabase.auth.getSession();
     await configureCreditProfile(session?.user);
-    // My Projects is the one account-only area — send guests to sign up.
-    if (!session || session.user.is_anonymous === true) {
-      window.location.href = "signup.html";
-    }
+    // Visitors can explore and prepare a project; saving requires an account.
     const isRealAccount = !!session && session.user.is_anonymous === false;
 
     const drop      = document.getElementById("drop");
@@ -270,7 +267,6 @@
 
     function pick(file) {
       if (!file.type.startsWith("image/")) { alert("Please choose an image file."); return; }
-      if (!isRealAccount) { window.location.href = "signup.html"; return; }
       selectedFile = file;
       drop.classList.add("has-file");
       fname.textContent = "✓ " + file.name;
@@ -294,6 +290,7 @@
     // ---- create the project ----
     async function saveProject() {
       if (!selectedFile || creatingProject) return;
+      if (!isRealAccount) { window.location.href = "signup.html"; return; }
       creatingProject = true;
       const generateImmediately = selectedType === "t-shirt";
       const activeMsg = selectedType === "greeting-card" ? cardMsg : msg;
