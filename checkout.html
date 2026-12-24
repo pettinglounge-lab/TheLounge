@@ -22,14 +22,16 @@
   <script type="module">
     import { isTshirt, shirtVariants, shirtMockup } from "./tshirt.js";
     import { supabase } from "./supabaseClient.js";
-    import { saveOrderDraft, prepareOrderPayment, expireOrderPayment } from "./order-draft.js";
+    import { saveOrderDraft, prepareOrderPayment, expireOrderPayment, getAddressConfig } from "./order-draft.js";
+
+    import { mountAddressSearch } from "./checkout-address.js";
 
     const root = document.getElementById("root");
 
     // Read what the pet page stashed in the browser.
     let order = null, photoDataUrl = null, presetPreview = null;
     let product = null, variants = [], selectedVariant = null;
-    let paymentDraftId = null, embeddedCheckout = null, busy = false;
+    let paymentDraftId = null, draftPreparation = null, embeddedCheckout = null, busy = false;
     try {
       order = JSON.parse(sessionStorage.getItem("ptl_order"));
       photoDataUrl = sessionStorage.getItem("ptl_photo");
@@ -94,7 +96,7 @@
                   <label>First name<input name="first_name" autocomplete="shipping given-name" required maxlength="100" /></label>
                   <label>Last name<input name="last_name" autocomplete="shipping family-name" required maxlength="100" /></label>
                   <label class="shipping-wide">Email<input name="email" type="email" autocomplete="shipping email" required maxlength="254" /></label>
-                  <label class="shipping-wide">Phone (optional)<input name="phone" type="tel" autocomplete="shipping tel" maxlength="40" /></label>
+                  <div class="shipping-wide" id="address-search" hidden></div>
                   <label class="shipping-wide">Country<select name="country" autocomplete="shipping country" required><option value="">Select country</option></select></label>
                   <label class="shipping-wide">Street address<input name="address1" autocomplete="shipping address-line1" required maxlength="200" /></label>
                   <label class="shipping-wide">Apartment, suite, etc. (optional)<input name="address2" autocomplete="shipping address-line2" maxlength="200" /></label>
@@ -131,7 +133,23 @@
       const button = document.getElementById("pay");
       const edit = document.getElementById("edit-order");
       const next = document.getElementById("continue-checkout");
+      let addressSearchStarted = false;
+      function prepareDraft() {
+        if (!draftPreparation) {
+          // Upload approved artwork while the customer enters their address.
+          draftPreparation = saveOrderDraft({ ...order }, presetPreview)
+            .then(saved => ({ saved }), error => ({ error }));
+        }
+        return draftPreparation;
+      }
       next.addEventListener("click", () => {
+        prepareDraft();
+        if (!addressSearchStarted) {
+          addressSearchStarted = true;
+          getAddressConfig().then(config => {
+            if (config.mapsBrowserKey) return mountAddressSearch(document.getElementById("address-search"), shippingForm, config.mapsBrowserKey);
+          }).catch(() => { /* Manual address entry remains available. */ });
+        }
         document.querySelector(".checkout").classList.add("is-final");
         document.getElementById("options").hidden = true;
         next.hidden = true;
@@ -147,8 +165,13 @@
         embeddedCheckout?.destroy();
         embeddedCheckout = null;
         try {
+          if (draftPreparation && !paymentDraftId) {
+            const prepared = await draftPreparation;
+            paymentDraftId = prepared.saved?.orderId || null;
+          }
           if (paymentDraftId) await expireOrderPayment(paymentDraftId);
           paymentDraftId = null;
+          draftPreparation = null;
           document.querySelector(".checkout").classList.remove("is-final");
           shippingForm.hidden = false;
           document.getElementById("shipping-fields").disabled = false;
@@ -181,8 +204,13 @@
         document.getElementById("shipping-fields").disabled = true;
         message.textContent = "Getting your Printify shipping rate and preparing secure payment…";
         try {
+          shipping.phone = "";
           sessionStorage.setItem("ptl_shipping_address", JSON.stringify(shipping));
-          if (!paymentDraftId) paymentDraftId = (await saveOrderDraft(order, presetPreview)).orderId;
+          if (!paymentDraftId) {
+            const prepared = await prepareDraft();
+            if (prepared.error) { draftPreparation = null; throw prepared.error; }
+            paymentDraftId = prepared.saved.orderId;
+          }
           const payment = await prepareOrderPayment(paymentDraftId, shipping);
           // Preserve existing hosted sessions created before this update.
           if (payment.url) {
@@ -197,7 +225,7 @@
           edit.textContent = "Change address or product options";
           message.textContent = "";
         } catch (error) {
-          if (error.code === "new_draft_required") paymentDraftId = null;
+          if (error.code === "new_draft_required") { paymentDraftId = null; draftPreparation = null; }
           message.textContent = error.message || "Unable to prepare payment. Please retry.";
           if (!paymentDraftId) document.getElementById("shipping-fields").disabled = false;
         } finally {

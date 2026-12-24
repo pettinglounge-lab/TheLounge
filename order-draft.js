@@ -55,3 +55,7 @@ async function checkoutRequest(body) {
   }
   return data;
 }
+
+export async function getAddressConfig() {
+  return checkoutRequest({ action: "address_config" });
+}

@@ -17,6 +17,8 @@ export async function handler(req: Request) {
     if (authError || !auth.user || auth.user.is_anonymous !== false) return json(401, { error: "Please sign in to check out." });
     let input;
     try { input = await req.json(); } catch { return json(400, { error: "Invalid request." }); }
+    // Only a restricted browser key is returned, never server credentials.
+    if (input?.action === "address_config") return json(200, { mapsBrowserKey: Deno.env.get("GOOGLE_MAPS_BROWSER_KEY") || null });
     if (typeof input?.orderId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.orderId)) return json(400, { error: "Save your order first." });
     const { data: draft, error } = await admin.from("order_drafts").select("*").eq("id", input.orderId).eq("user_id", auth.user.id).maybeSingle();
     if (error) throw error;
@@ -40,6 +42,8 @@ export async function handler(req: Request) {
       if (input.shippingCents !== undefined && quote.shippingCents !== input.shippingCents) return json(409, { error: "Shipping changed. Please continue again.", code: "quote_changed" });
       const params: Record<string, string> = {
         mode: "payment", "payment_method_types[0]": "card",
+        // Apple Pay / Google Pay are card wallets; keep Link out of the explicit list.
+        "phone_number_collection[enabled]": "false",
         client_reference_id: draft.id,
         "metadata[purpose]": "portrait_order", "metadata[draft_id]": draft.id, "metadata[user_id]": auth.user.id,
         "line_items[0][price_data][currency]": draft.currency,
